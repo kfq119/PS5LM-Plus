@@ -243,10 +243,16 @@ jobs:
           [ -n "${st_tag:-}" ] || { echo "no stable SPIRV-Tools tag found" >&2; exit 1; }
           echo "SPIRV-Tools tag: $st_tag"
           git clone --depth 1 --branch "$st_tag" https://github.com/KhronosGroup/SPIRV-Tools.git /tmp/spirv-tools
-          # SPIRV-Tools keeps SPIRV-Headers as a git submodule under
-          # external/spirv-headers; its CMake configure hard-errors without
-          # it, so fetch the pinned revision.
-          git -C /tmp/spirv-tools submodule update --init
+          # SPIRV-Tools' CMake hard-errors without a SPIRV-Headers checkout
+          # at external/spirv-headers. It is NOT a git submodule in
+          # v2026.4 (no .gitmodules); SPIRV-Tools' own DEPS pins the exact
+          # revision its tooling was built against (utils/git-sync-deps),
+          # so fetch that commit (blobless clone keeps the transfer small).
+          git clone --filter=blob:none --quiet \
+              https://github.com/KhronosGroup/SPIRV-Headers.git \
+              /tmp/spirv-tools/external/spirv-headers
+          git -C /tmp/spirv-tools/external/spirv-headers checkout \
+              --quiet 496543121ce6419f23d6fa5d7194ba66c36212d2
           cmake -S /tmp/spirv-tools -B /tmp/spirv-tools/build \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_INSTALL_PREFIX=/opt/spirv-tools \
