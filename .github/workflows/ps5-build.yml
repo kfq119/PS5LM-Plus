@@ -126,7 +126,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             build-essential ccache cmake ninja-build pkg-config python3 python3-venv \
             clang-18 lld-18 llvm-18 llvm-18-tools \
-            clang-21 lld-21 llvm-21 llvm-21-dev \
+            clang-21 lld-21 llvm-21 llvm-21-dev libclang-21-dev \
             glslang-tools glslc spirv-tools spirv-headers bison flex \
             libasan8 libubsan1 libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri libglx-mesa0 \
             gpgv rsync socat imagemagick libvulkan-dev \
@@ -134,7 +134,17 @@ jobs:
           for tool in clang clang++ llvm-ar llvm-ranlib lld; do
             sudo ln -sfn "/usr/bin/${tool}-21" "/usr/local/bin/${tool}"
           done
-          command -v glslc magick ccache
+           # The native CLC build (radv's host mesa_clc / vtn_bindgen2) links
+           # the clang component static archives; fail fast if any is absent.
+           for lib in clangBasic clangAST clangCodeGen clangLex clangDriver \
+                     clangFrontend clangFrontendTool clangHandleCXX clangHandleLLVM \
+                     clangSerialization clangSema clangParse clangEdit clangAnalysis \
+                     clangSupport clangASTMatchers clangAPINotes; do
+             test -f "/usr/lib/llvm-21/lib/lib${lib}.a" || {
+               echo "clang component library lib${lib}.a is missing" >&2; exit 1;
+             }
+           done
+           command -v glslc magick ccache
 
       - name: Restore ccache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
