@@ -325,9 +325,25 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .deps/src
-          git clone --depth 1 https://github.com/mihawk-99/PS5_Vulkan.git .deps/src/PS5_Vulkan
-          git clone --filter=blob:none https://github.com/mihawk-99/PS5_Mesa.git .deps/src/PS5_Mesa
-          git clone --filter=blob:none https://github.com/mihawk-99/PS5_PayloadSDK.git .deps/src/PS5_PayloadSDK
+          # GitHub's git endpoints occasionally flake mid-clone (R16 died with
+          # exit 8 on the PS5_PayloadSDK fetch, repo verified reachable right
+          # after). Retry each clone a few times before giving up.
+          git_clone_retry() {
+            local tries=3 t
+            for t in 1 2 3; do
+              if git clone "$@"; then
+                return 0
+              fi
+              echo "git clone failed (attempt $t/$tries): $*" >&2
+              rm -rf -- "${@: -1}"
+              sleep 15
+            done
+            echo "git clone failed after $tries attempts: $*" >&2
+            return 1
+          }
+          git_clone_retry --depth 1 https://github.com/mihawk-99/PS5_Vulkan.git .deps/src/PS5_Vulkan
+          git_clone_retry --filter=blob:none https://github.com/mihawk-99/PS5_Mesa.git .deps/src/PS5_Mesa
+          git_clone_retry --filter=blob:none https://github.com/mihawk-99/PS5_PayloadSDK.git .deps/src/PS5_PayloadSDK
           cd .deps/src/PS5_Vulkan
           # Upstream main's skeleton smoke app links before its platform layer
           # did: app_crt.cpp's _start calls ps5_fp_ieee(), which only
