@@ -188,7 +188,7 @@ jobs:
       - name: Build the title
         run: bash scripts/build-app.sh
 
-      - name: Package (author layout: title folder zip + sha256)
+      - name: Package (author layout, title folder zip + sha256)
         run: |
           set -euo pipefail
           ref=$(git rev-parse --short HEAD)
