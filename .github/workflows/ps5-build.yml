@@ -8,12 +8,13 @@
 #   and public.
 #
 # ps5-app
-#   The complete title (eboot.bin) with ggml-vulkan on RADV. Best effort:
-#   everything is public and pinned except the ps5-opengl SDK 1.0.0, which
-#   mihawk-99/ps5-opengl has not published as a release yet. The job fails
-#   fast with instructions until the SDK is available (pass
-#   ps5_opengl_sdk_url via workflow_dispatch, or pre-stage
-#   .deps/ps5-opengl/ps5-opengl-sdk-1.0.0/sdk).
+#   The complete title (eboot.bin, the PPSA99581 folder) with ggml-vulkan
+#   on RADV, packaged the same way the author's releases are: a zip with
+#   the title folder plus its .sha256. Every dependency is public and
+#   pinned: the ps5-opengl SDK 1.0.0 is built from source at its v1.0.0
+#   tag (mihawk-99/ps5-opengl, with that repo's own CI recipe) — the
+#   prebuilt SDK releases lived on the vanished blackbearreloaded account,
+#   so building from source is the canonical path.
 
 name: PS5 build
 
@@ -23,11 +24,6 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      ps5_opengl_sdk_url:
-        description: "URL of the ps5-opengl SDK 1.0.0 archive (a zip or tar.gz whose top level contains a sdk/ directory). Unlocks the title job."
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -83,9 +79,25 @@ jobs:
           retention-days: 30
 
   ps5-app:
-    name: PS5 title (RADV) - best effort
+    name: PS5 title (RADV + OpenGL 4.6)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    env:
+      # The ps5-opengl SDK is built with the dynamic profile: one SDK, the
+      # display mode (1080p/1440p/4K) and refresh are chosen at runtime.
+      PS5_SCANOUT_WIDTH: '3840'
+      PS5_SCANOUT_HEIGHT: '2160'
+      PS5_REFRESH_HZ: '120'
+      PS5_DYNAMIC_DISPLAY: '1'
+      PS5_GPU_PRESENT_BATCH: '1'
+      PS5_DRAW_PROFILE: '1'
+      PS5_MULTIDRAW_BATCH: '1'
+      PS5_DEFERRED_DRAW_BATCH: '1'
+      # Host LLVM for the software pieces (Mesa CLC tools, compiler tests).
+      LLVM_CONFIG: /usr/bin/llvm-config-21
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
 
     steps:
       - name: Checkout (with submodules)
@@ -94,7 +106,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Host toolchain (LLVM 18 + 21)
+      - name: Host toolchain (LLVM 18 + 21, ccache, SPIR-V tools)
         run: |
           set -euo pipefail
           # LLVM 21 from the llvm.org repo, with the key fingerprint verified
@@ -105,21 +117,30 @@ jobs:
           echo 'deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' | sudo tee /etc/apt/sources.list.d/llvm21.list
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            build-essential clang-18 lld-18 llvm-18 llvm-18-tools \
+            build-essential ccache cmake ninja-build pkg-config python3 python3-venv \
+            clang-18 lld-18 llvm-18 llvm-18-tools \
             clang-21 lld-21 llvm-21 llvm-21-dev \
-            cmake ninja-build rsync socat python3 python3-venv \
-            spirv-tools imagemagick libvulkan-dev spirv-headers \
+            glslang-tools glslc spirv-tools spirv-headers bison flex \
+            libasan8 libubsan1 libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri libglx-mesa0 \
+            gpgv rsync socat imagemagick libvulkan-dev \
             unzip wget ca-certificates
           for tool in clang clang++ llvm-ar llvm-ranlib lld; do
             sudo ln -sfn "/usr/bin/${tool}-21" "/usr/local/bin/${tool}"
           done
-          # glslc (the SPIR-V assembler RADV's shader build needs):
-          # spirv-tools ships it on some images, a separate package on others.
-          if ! command -v glslc >/dev/null; then
-            sudo apt-get install --no-install-recommends -y glslc || true
-          fi
-          command -v glslc || { echo "glslc is required (apt: glslc / spirv-tools)" >&2; exit 2; }
-          command -v magick || { echo "magick (imagemagick) is required" >&2; exit 2; }
+          command -v glslc magick ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .ccache
+          key: ccache-ps5app-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ps5app-${{ runner.os }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --zero-stats
+          echo "Building with $(nproc) cores"
 
       - name: Meson (pinned, as in ps5-opengl's CI)
         run: |
@@ -128,37 +149,28 @@ jobs:
           echo "/tmp/build-tools/bin" >> "$GITHUB_PATH"
           meson --version
 
-      - name: ps5-opengl SDK (gate)
+      - name: ps5-opengl SDK 1.0.0 (from source, pinned v1.0.0 tag)
         run: |
           set -euo pipefail
-          dest=.deps/ps5-opengl
-          url="${{ github.event.inputs.ps5_opengl_sdk_url }}"
-          if [ -n "$url" ]; then
-            mkdir -p "$dest"
-            curl -fL --retry 3 "$url" -o "$dest/sdk-download"
-            if unzip -q -t "$dest/sdk-download" >/dev/null 2>&1; then
-              unzip -q -o "$dest/sdk-download" -d "$dest"
-            else
-              tar -xzf "$dest/sdk-download" -C "$dest"
-            fi
-            rm -f "$dest/sdk-download"
-          fi
-          # Accept the SDK wherever it landed; build-app.sh takes PS5_OPENGL_SDK.
-          if [ ! -f "$dest/ps5-opengl-sdk-1.0.0/sdk/lib/libPS5OpenGL.a" ]; then
-            found=$(find "$dest" -maxdepth 4 -type f -name libPS5OpenGL.a -print -quit 2>/dev/null || true)
-            if [ -z "$found" ]; then
-              {
-                echo "The ps5-opengl SDK 1.0.0 (a directory with sdk/lib/libPS5OpenGL.a)"
-                echo "is not available. mihawk-99/ps5-opengl has no releases yet."
-                echo "Unblock by passing ps5_opengl_sdk_url (workflow_dispatch) with an"
-                echo "archive whose top level holds a sdk/ directory, or by pre-staging"
-                echo ".deps/ps5-opengl/ps5-opengl-sdk-1.0.0/sdk."
-              } >&2
-              exit 2
-            fi
-            echo "PS5_OPENGL_SDK=$(cd "$(dirname "$(dirname "$(dirname "$found")")")" && pwd)" >> "$GITHUB_ENV"
-          fi
-          echo "ps5-opengl SDK: ${PS5_OPENGL_SDK:-$dest/ps5-opengl-sdk-1.0.0/sdk}"
+          # The prebuilt SDK releases lived on the (now vanished)
+          # blackbearreloaded account; the source is public and pinned,
+          # and this recipe is ps5-opengl's own release CI, step for step.
+          git clone --depth 1 --branch v1.0.0 https://github.com/mihawk-99/ps5-opengl.git .deps/src/ps5-opengl
+          cd .deps/src/ps5-opengl
+          # The checksum-pinned payload SDK the sources require.
+          SDK_HASH=$(python3 -c 'import json; print(json.load(open("dependencies.json"))["native_boilerplate"]["payload_sdk_archive_sha256"])')
+          curl --fail --location --retry 3 https://github.com/ps5-payload-dev/sdk/releases/download/v0.42/ps5-payload-sdk.zip -o "$RUNNER_TEMP/payload-sdk.zip"
+          printf '%s  %s\n' "$SDK_HASH" "$RUNNER_TEMP/payload-sdk.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/payload-sdk.zip" -d "$RUNNER_TEMP/payload"
+          export PS5_PAYLOAD_SDK="$RUNNER_TEMP/payload/ps5-payload-sdk"
+          "$PS5_PAYLOAD_SDK/bin/prospero-clang" --version
+          # Checksum-pinned graphics sources (opengnm-psbc compiler, Mesa
+          # 26.2.0, SPIR-V/Vulkan headers) and the SDK build.
+          python3 tools/fetch-sources.py
+          make sdk-gl46
+          test -f build/sdk/ps5-opengl-gl46/lib/libPS5OpenGL.a
+          echo "ps5-opengl SDK built at $PWD/build/sdk/ps5-opengl-gl46"
+          echo "PS5_OPENGL_SDK=$PWD/build/sdk/ps5-opengl-gl46" >> "$GITHUB_ENV"
 
       - name: PS5_Vulkan stack (RADV, host tool, libc.prx)
         run: |
@@ -176,20 +188,22 @@ jobs:
       - name: Build the title
         run: bash scripts/build-app.sh
 
-      - name: Package
+      - name: Package (author layout: title folder zip + sha256)
         run: |
           set -euo pipefail
+          ref=$(git rev-parse --short HEAD)
+          zip_name=ps5lm-app-b12859-${ref}
           mkdir -p build/release
-          ( cd build/app-ps5/title && zip -qr ../../release/ps5lm-plus-title.zip PPSA99581 )
-          ( cd build/release && sha256sum ps5lm-plus-title.zip > ps5lm-plus-title.zip.sha256 )
+          ( cd build/app-ps5/title && zip -qr ../../release/${zip_name}.zip PPSA99581 )
+          ( cd build/release && sha256sum ${zip_name}.zip > ${zip_name}.zip.sha256 )
           ls -la build/release
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ps5lm-title
+          name: ps5lm-app
           path: |
-            build/release/ps5lm-plus-title.zip
-            build/release/ps5lm-plus-title.zip.sha256
+            build/release/ps5lm-app-b12859-*.zip
+            build/release/ps5lm-app-b12859-*.zip.sha256
           if-no-files-found: error
           retention-days: 30
