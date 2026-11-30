@@ -329,6 +329,29 @@ jobs:
           git clone --filter=blob:none https://github.com/mihawk-99/PS5_Mesa.git .deps/src/PS5_Mesa
           git clone --filter=blob:none https://github.com/mihawk-99/PS5_PayloadSDK.git .deps/src/PS5_PayloadSDK
           cd .deps/src/PS5_Vulkan
+          # Upstream main's skeleton smoke app links before its platform layer
+          # did: app_crt.cpp's _start calls ps5_fp_ieee(), which only
+          # libps5platform.a provides (the title build links it through
+          # radv-link.sh's --start-group; the skeleton's link line only pulls
+          # target/lib/*.so). Give the smoke app the SDK's own implementation
+          # verbatim (platform/src/fp.c at b83202be); the title build never
+          # compiles src/, so it keeps the real symbol. Self-disables if
+          # upstream lands a definition of its own.
+          if ! grep -rEq 'ps5_fp_ieee\(void\)$' src tooling driver 2>/dev/null; then
+            cat > src/fp_ieee_shim.c <<'EOF'
+           /* Smoke-app stand-in for the SDK platform layer's ps5_fp_ieee
+            * (PS5_PayloadSDK platform/src/fp.c at b83202be). The title build links
+            * the real function from libps5platform.a through tools/radv-link.sh. */
+           void
+           ps5_fp_ieee(void)
+           {
+               const unsigned mxcsr = 0x1f80;
+               const unsigned short control = 0x37f;
+               __asm__ volatile("ldmxcsr %0" : : "m"(mxcsr));
+               __asm__ volatile("fldcw %0" : : "m"(control));
+           }
+          EOF
+          fi
           bash tools/setup-native-dependencies.sh
           bash tools/build-radv.sh release
           make app
