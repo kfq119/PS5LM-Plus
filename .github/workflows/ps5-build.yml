@@ -144,7 +144,13 @@ jobs:
                echo "clang component library lib${lib}.a is missing" >&2; exit 1;
              }
            done
-           command -v glslc magick ccache
+           # Multi-argument `command -v` exits 0 even when a name is missing
+           # (POSIX leaves it unspecified), so check each one individually.
+           # ImageMagick's binary is `magick` in IM7, `convert` in IM6
+           # (noble's package); build-app.sh accepts either.
+           command -v glslc
+           command -v ccache
+           command -v magick || command -v convert
 
       - name: Restore ccache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

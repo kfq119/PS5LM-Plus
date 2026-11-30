@@ -212,9 +212,14 @@ mkdir -p "$app/sce_sys" "$app/sce_module"
 cp "$param" "$app/sce_sys/param.json"
 # The home screen backgrounds (3840x2160 BC7 DDS) are made from the SVG in
 # ps5/app/sce_sys/source by PS5_Vulkan's asset tools, and only when it changes.
+# ImageMagick's binary is `magick` in IM7 but only `convert` in IM6
+# (Ubuntu 24.04's imagemagick package is IM6); accept whichever exists.
+svg2png() {
+    if command -v magick >/dev/null 2>&1; then magick "$@"; else convert "$@"; fi
+}
 if [ ! -f "$sce_sys/pic0.dds" ] || [ "$sce_sys/source/background.svg" -nt "$sce_sys/pic0.dds" ]; then
     mkdir -p "$out/assets"
-    magick "$sce_sys/source/background.svg" "$out/assets/background.png"
+    svg2png "$sce_sys/source/background.svg" "$out/assets/background.png"
     (cd "$vk" && bash tools/setup-asset-dependencies.sh > /dev/null &&
         bash tools/prepare-assets.sh --icon "$sce_sys/icon0.png" --background "$out/assets/background.png" \
             --output-directory "$out/assets" > /dev/null)
@@ -235,7 +240,18 @@ cp -r "$root/third_party/ps5-homebrew-ui/assets/audio/sfx" "$app/assets/audio/"
 exporter="$root/.deps/ps5-exporter-0.2.0.elf"
 exporter_sha=0d19f7a293eeb30178ba562a3712abfdc50f6b6ebbe180ceaad92dc557948ba8
 if [ ! -f "$exporter" ]; then
-    curl -sSfL -o "$exporter.part" https://github.com/Marice/ps5-exporter/releases/download/v0.2.0/ps5-exporter.elf
+    for attempt in 1 2 3; do
+        if curl -sSfL --retry 3 --retry-delay 3 -o "$exporter.part" \
+            https://github.com/Marice/ps5-exporter/releases/download/v0.2.0/ps5-exporter.elf; then
+            break
+        fi
+        if [ "$attempt" -eq 3 ]; then
+            rm -f "$exporter.part"
+            echo "build-app: ps5-exporter download failed" >&2
+            exit 1
+        fi
+        sleep 5
+    done
     mv "$exporter.part" "$exporter"
 fi
 echo "$exporter_sha  $exporter" | sha256sum -c --quiet || { echo "build-app: ps5-exporter hash mismatch" >&2; exit 1; }
