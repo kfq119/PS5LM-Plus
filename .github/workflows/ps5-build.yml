@@ -318,8 +318,11 @@ jobs:
           python3 tools/fetch-sources.py
           # PS5_DYNAMIC_SCANOUT=1 installs ps5_opengl_display_modes.h (the
           # runtime eglSetDisplayModePS5 API) and builds the "one SDK for
-          # every TV" variant; ps5/app/display.cpp uses it unguarded.
-          PS5_DYNAMIC_SCANOUT=1 make sdk-gl46
+          # every TV" variant; ps5/app/display.cpp uses it unguarded. The
+          # runtime must be compiled at top capacity (native-app.mk requires
+          # exactly 2160/120) so it can switch to any display mode at runtime;
+          # the installed profile header still starts at 1080p/60.
+          PS5_DYNAMIC_SCANOUT=1 PS5_SCANOUT_HEIGHT=2160 PS5_SCANOUT_FPS=120 make sdk-gl46
           test -f build/sdk/ps5-opengl-gl46/lib/libPS5OpenGL.a
           test -f build/sdk/ps5-opengl-gl46/include/ps5_opengl_display_modes.h
           echo "ps5-opengl SDK built at $PWD/build/sdk/ps5-opengl-gl46"
