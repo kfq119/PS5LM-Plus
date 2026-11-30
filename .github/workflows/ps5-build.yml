@@ -316,8 +316,12 @@ jobs:
           # Checksum-pinned graphics sources (opengnm-psbc compiler, Mesa
           # 26.2.0, SPIR-V/Vulkan headers) and the SDK build.
           python3 tools/fetch-sources.py
-          make sdk-gl46
+          # PS5_DYNAMIC_SCANOUT=1 installs ps5_opengl_display_modes.h (the
+          # runtime eglSetDisplayModePS5 API) and builds the "one SDK for
+          # every TV" variant; ps5/app/display.cpp uses it unguarded.
+          PS5_DYNAMIC_SCANOUT=1 make sdk-gl46
           test -f build/sdk/ps5-opengl-gl46/lib/libPS5OpenGL.a
+          test -f build/sdk/ps5-opengl-gl46/include/ps5_opengl_display_modes.h
           echo "ps5-opengl SDK built at $PWD/build/sdk/ps5-opengl-gl46"
           echo "PS5_OPENGL_SDK=$PWD/build/sdk/ps5-opengl-gl46" >> "$GITHUB_ENV"
 
