@@ -32,6 +32,13 @@ concurrency:
   group: ps5-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# GHA no longer auto-injects GITHUB_TOKEN into step environments (since
+# 2020); declare it explicitly so the deps step can authenticate its
+# api.github.com tag queries (unauthenticated runner IPs get 403
+# rate-limited under load).
+env:
+  GITHUB_TOKEN: ${{ github.token }}
+
 jobs:
   ps5-llama:
     name: ps5lm + llama.cpp tools (payload)
