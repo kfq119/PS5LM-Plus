@@ -213,9 +213,18 @@ cp "$param" "$app/sce_sys/param.json"
 # The home screen backgrounds (3840x2160 BC7 DDS) are made from the SVG in
 # ps5/app/sce_sys/source by PS5_Vulkan's asset tools, and only when it changes.
 # ImageMagick's binary is `magick` in IM7 but only `convert` in IM6
-# (Ubuntu 24.04's imagemagick package is IM6); accept whichever exists.
+# (Ubuntu 24.04's imagemagick package is IM6). The rsvg-convert CLI from
+# librsvg2-bin is the actual renderer: IM6's rsvg delegate shells out to it,
+# and noble ships the library without the CLI, so bare `convert` on an SVG
+# dies with "delegate failed 'rsvg-convert'". Prefer it directly.
 svg2png() {
-    if command -v magick >/dev/null 2>&1; then magick "$@"; else convert "$@"; fi
+    if command -v rsvg-convert >/dev/null 2>&1; then
+        rsvg-convert -o "$2" "$1"
+    elif command -v magick >/dev/null 2>&1; then
+        magick "$@"
+    else
+        convert "$@"
+    fi
 }
 if [ ! -f "$sce_sys/pic0.dds" ] || [ "$sce_sys/source/background.svg" -nt "$sce_sys/pic0.dds" ]; then
     mkdir -p "$out/assets"

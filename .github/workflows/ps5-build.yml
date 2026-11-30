@@ -129,7 +129,7 @@ jobs:
             clang-21 lld-21 llvm-21 llvm-21-dev libclang-21-dev libclang-rt-21-dev \
             glslang-tools glslc spirv-tools spirv-headers bison flex \
             libasan8 libubsan1 libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri libglx-mesa0 \
-            gpgv rsync socat imagemagick librsvg2-2 ffmpeg libvulkan-dev \
+            gpgv rsync socat imagemagick librsvg2-2 librsvg2-bin ffmpeg libvulkan-dev \
             unzip wget ca-certificates
           for tool in clang clang++ llvm-ar llvm-ranlib lld; do
             sudo ln -sfn "/usr/bin/${tool}-21" "/usr/local/bin/${tool}"
@@ -146,11 +146,12 @@ jobs:
            done
            # Multi-argument `command -v` exits 0 even when a name is missing
            # (POSIX leaves it unspecified), so check each one individually.
-           # ImageMagick's binary is `magick` in IM7, `convert` in IM6
-           # (noble's package); build-app.sh accepts either.
+           # SVG->PNG: build-app.sh prefers rsvg-convert (librsvg2-bin, the
+           # renderer ImageMagick's rsvg delegate shells out to), then falls
+           # back to ImageMagick (`magick` in IM7, `convert` in IM6).
            command -v glslc
            command -v ccache
-           command -v magick || command -v convert
+           command -v rsvg-convert || command -v magick || command -v convert
 
       - name: Restore ccache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
