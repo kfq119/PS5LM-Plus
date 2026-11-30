@@ -230,10 +230,12 @@ jobs:
               -DLLVM_SPIRV_INCLUDE_TESTS=OFF
           cmake --build /tmp/sllt/build -j"$(nproc)"
           cmake --install /tmp/sllt/build
-          # The shipped .pc's Cflags point at ${includedir}, but the headers
-          # are installed under ${includedir}/LLVMSPIRVLib; fix the include
-          # dir so mesa can find <LLVMSPIRVLib.h>.
-          sed -i 's|^Cflags:.*|Cflags: -I${includedir}/LLVMSPIRVLib|' /opt/llvm-spirv/lib/pkgconfig/LLVMSPIRVLib.pc
+          # SLLT's shipped LLVMSPIRVLib.pc carries "Cflags: -I${includedir}":
+          # headers land in ${includedir}/LLVMSPIRVLib/ and mesa includes them
+          # as <LLVMSPIRVLib/LLVMSPIRVLib.h>, so the include path must stay
+          # the parent dir. Do NOT re-point it at the subdirectory.
+          test -f /opt/llvm-spirv/include/LLVMSPIRVLib/LLVMSPIRVLib.h
+          grep -q '^Cflags: -I\${includedir}$' /opt/llvm-spirv/lib/pkgconfig/LLVMSPIRVLib.pc
 
           # Newest stable SPIRV-Tools: calendar tags vYYYY.N, skipping release
           # candidates and the unrelated vulkan-sdk-* tags.
