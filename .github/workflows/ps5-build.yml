@@ -126,10 +126,10 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             build-essential ccache cmake ninja-build pkg-config python3 python3-venv \
             clang-18 lld-18 llvm-18 llvm-18-tools \
-            clang-21 lld-21 llvm-21 llvm-21-dev libclang-21-dev \
+            clang-21 lld-21 llvm-21 llvm-21-dev libclang-21-dev libclang-rt-21-dev \
             glslang-tools glslc spirv-tools spirv-headers bison flex \
             libasan8 libubsan1 libegl-dev libgl-dev libegl-mesa0 libgl1-mesa-dri libglx-mesa0 \
-            gpgv rsync socat imagemagick libvulkan-dev \
+            gpgv rsync socat imagemagick librsvg2-2 ffmpeg libvulkan-dev \
             unzip wget ca-certificates
           for tool in clang clang++ llvm-ar llvm-ranlib lld; do
             sudo ln -sfn "/usr/bin/${tool}-21" "/usr/local/bin/${tool}"

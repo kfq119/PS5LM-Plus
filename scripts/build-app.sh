@@ -32,11 +32,25 @@ export PS5_PAYLOAD_SDK="$sdk" PS5_VULKAN_ROOT="$vk"
 # radv-link.sh takes Clang's builtins from <resource dir>/lib/linux/, where
 # Debian and Arch put them; Fedora keeps them under the target triple. A clang
 # that reports a resource dir with that layout covers both.
-builtins=$(clang --print-file-name=libclang_rt.builtins.a)
-[ -f "$builtins" ] || builtins="$(clang --print-resource-dir)/lib/linux/libclang_rt.builtins-x86_64.a"
+resdir=$(clang --print-resource-dir)
 shim="$root/.deps/clang-shim"
 mkdir -p "$shim/resource/lib/linux"
-ln -sf "$builtins" "$shim/resource/lib/linux/libclang_rt.builtins-x86_64.a"
+# radv-link.sh links <resource dir>/lib/linux/libclang_rt.builtins-x86_64.a,
+# but the host package may ship only the generic name (or the triple layout),
+# so link to whichever candidate actually exists.
+for cand in "$resdir/lib/linux/libclang_rt.builtins-x86_64.a" \
+            "$resdir/lib/linux/libclang_rt.builtins.a" \
+            "$(clang --print-file-name=libclang_rt.builtins.a)" \
+            "$resdir/lib/x86_64/libclang_rt.builtins.a"; do
+    if [ -f "$cand" ]; then
+        ln -sf "$cand" "$shim/resource/lib/linux/libclang_rt.builtins-x86_64.a"
+        break
+    fi
+done
+[ -f "$shim/resource/lib/linux/libclang_rt.builtins-x86_64.a" ] || {
+    echo "build-app: missing clang builtins (libclang_rt.builtins*.a); install libclang-rt-21-dev" >&2
+    exit 2
+}
 printf '#!/bin/sh\n[ "$1" = --print-resource-dir ] && { echo "%s"; exit 0; }\nexec clang "$@"\n' \
     "$shim/resource" > "$shim/clang"
 chmod +x "$shim/clang"
@@ -63,6 +77,7 @@ flags="-DSUBPROCESS_HAVE_CWD=0 -I$headers/include"
 # llama.cpp throws, catches and uses dynamic_cast; the PS5 target turns
 # exceptions and RTTI off by default.
 cxxflags="$flags -fexceptions -fcxx-exceptions -frtti"
+mkdir -p "$out/llama"
 cmake -S "$llama" -B "$out/llama" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$root/ps5/app/toolchain.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -74,8 +89,8 @@ cmake -S "$llama" -B "$out/llama" -G Ninja \
     -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" -DSPIRV-Headers_DIR="$headers/cmake" \
     -DMATH_LIBRARY=SceLibcInternal \
     -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
-    -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON > "$out.configure.log" 2>&1 ||
-    { tail -30 "$out.configure.log" >&2; exit 1; }
+    -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON > "$out/configure.log" 2>&1 ||
+    { tail -30 "$out/configure.log" >&2; exit 1; }
 cmake --build "$out/llama" --target llama-server-impl
 
 # The app's own objects, and the title's start code from PS5_Vulkan.
