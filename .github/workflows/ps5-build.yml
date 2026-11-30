@@ -152,14 +152,21 @@ jobs:
           echo "/tmp/build-tools/bin" >> "$GITHUB_PATH"
           /tmp/build-tools/bin/meson --version
 
-      - name: LLVMSPIRVLib (SPIR-V translator for host mesa_clc)
+      - name: Host mesa_clc deps (LLVMSPIRVLib + SPIRV-Tools)
         run: |
           set -euo pipefail
           # The host Mesa CLC tools (mesa_clc, vtn_bindgen2) compile the
-          # geometry-shader kernels at build time; their meson setup requires
-          # the SPIR-V to LLVM IR translator, version-matched to the host
-          # LLVM. There is no noble apt package for it, so build the matching
-          # llvm-spirv release (it vendors its own SPIR-V headers).
+          # geometry-shader kernels at build time. Their meson setup requires
+          # two host libraries that noble's apt does not provide suitably:
+          #  - LLVMSPIRVLib, version-matched to the host LLVM. Build the
+          #    matching KhronosGroup/SPIRV-LLVM-Translator release (tags are
+          #    v-prefixed, e.g. v21.1.13).
+          #  - SPIRV-Tools >= 2024.3: src/compiler/clc/meson.build hard-errors
+          #    on LLVM >= 17 unless spvtools::LinkerOptions has
+          #    SetAllowPtrTypeMismatch, which noble's apt version predates.
+          #    Build the newest stable (calendar vYYYY.N) release from source.
+          # Both install under /opt with pkg-config files; PKG_CONFIG_PATH and
+          # LD_LIBRARY_PATH are exported for the subsequent steps.
           host_llvm=$(/usr/bin/llvm-config-21 --version)
           mm=${host_llvm%.*}
           echo "host LLVM $host_llvm -> need LLVMSPIRVLib $mm.x"
@@ -168,50 +175,77 @@ jobs:
           mm = sys.argv[1]
           for page in (1, 2, 3):
               req = urllib.request.Request(
-                  f'https://api.github.com/repos/llvm/llvm-spirv/tags?per_page=100&page={page}',
+                  f'https://api.github.com/repos/KhronosGroup/SPIRV-LLVM-Translator/tags?per_page=100&page={page}',
                   headers={'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'ps5lm-build'})
               with urllib.request.urlopen(req, timeout=60) as r:
                   tags = [t['name'] for t in json.load(r)]
               for name in tags:
-                  if name.startswith(f'LLVM-{mm}.'):
+                  if name.startswith(f'v{mm}.'):
                       print(name)
                       sys.exit(0)
-          sys.exit(f'no llvm-spirv release tag for LLVM {mm}')
+          sys.exit(f'no SPIRV-LLVM-Translator tag for LLVM {mm}')
           PYEOF
           )
-          echo "llvm-spirv tag: $tag"
-          git clone --depth 1 --branch "$tag" https://github.com/llvm/llvm-spirv.git /tmp/llvm-spirv
-          cmake -S /tmp/llvm-spirv -B /tmp/llvm-spirv/build \
+          echo "LLVMSPIRVLib tag: $tag"
+          git clone --depth 1 --branch "$tag" https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git /tmp/sllt
+          cmake -S /tmp/sllt -B /tmp/sllt/build \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_INSTALL_PREFIX=/opt/llvm-spirv \
               -DCMAKE_INSTALL_RPATH=/opt/llvm-spirv/lib \
-              -DBUILD_TOOLS=OFF -DBUILD_TESTS=OFF -DBUILD_FUZZERS=OFF \
-              -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
-          cmake --build /tmp/llvm-spirv/build -j"$(nproc)"
-          cmake --install /tmp/llvm-spirv/build
-          export PKG_CONFIG_PATH=/opt/llvm-spirv/lib/pkgconfig
-          if ! pkg-config --modversion LLVMSPIRVLib >/dev/null 2>&1; then
-            # If the build did not ship the pkg-config file, write the one
-            # mesa's meson looks for, pointing at the built library.
-            lib=$(ls /opt/llvm-spirv/lib/libLLVMSPIRVLib.so 2>/dev/null || ls /opt/llvm-spirv/lib/libLLVMSPIRV.so 2>/dev/null)
-            case $lib in *LLVMSPIRVLib*) lname=LLVMSPIRVLib ;; *) lname=LLVMSPIRV ;; esac
-            mkdir -p /opt/llvm-spirv/lib/pkgconfig
-            cat > /opt/llvm-spirv/lib/pkgconfig/LLVMSPIRVLib.pc <<PC
-          prefix=/opt/llvm-spirv
+              -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm \
+              -DLLVM_SPIRV_INCLUDE_TESTS=OFF
+          cmake --build /tmp/sllt/build -j"$(nproc)"
+          cmake --install /tmp/sllt/build
+          # The shipped .pc's Cflags point at ${includedir}, but the headers
+          # are installed under ${includedir}/LLVMSPIRVLib; fix the include
+          # dir so mesa can find <LLVMSPIRVLib.h>.
+          sed -i 's|^Cflags:.*|Cflags: -I${includedir}/LLVMSPIRVLib|' /opt/llvm-spirv/lib/pkgconfig/LLVMSPIRVLib.pc
+
+          # Newest stable SPIRV-Tools: calendar tags vYYYY.N, skipping release
+          # candidates and the unrelated vulkan-sdk-* tags.
+          st_tag=$(curl -fsSL 'https://api.github.com/repos/KhronosGroup/SPIRV-Tools/tags?per_page=50' \
+            | python3 -c '
+          import json, re, sys
+          for t in json.load(sys.stdin):
+              if re.fullmatch(r"v\d{4}\.\d+", t["name"]):
+                  print(t["name"])
+                  break
+          ')
+          [ -n "${st_tag:-}" ] || { echo "no stable SPIRV-Tools tag found" >&2; exit 1; }
+          echo "SPIRV-Tools tag: $st_tag"
+          git clone --depth 1 --branch "$st_tag" https://github.com/KhronosGroup/SPIRV-Tools.git /tmp/spirv-tools
+          cmake -S /tmp/spirv-tools -B /tmp/spirv-tools/build \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX=/opt/spirv-tools \
+              -DCMAKE_INSTALL_RPATH=/opt/spirv-tools/lib \
+              -DSPIRV_SKIP_EXECUTABLES=ON \
+              -DSPIRV_SKIP_TESTS=ON \
+              -DSPIRV_WERROR=OFF
+          cmake --build /tmp/spirv-tools/build -j"$(nproc)"
+          cmake --install /tmp/spirv-tools/build
+          if ! PKG_CONFIG_PATH=/opt/spirv-tools/lib/pkgconfig pkg-config --exists SPIRV-Tools 2>/dev/null; then
+            # Self-heal: write the pkg-config file mesa's meson looks for.
+            mkdir -p /opt/spirv-tools/lib/pkgconfig
+            cat > /opt/spirv-tools/lib/pkgconfig/SPIRV-Tools.pc <<PC
+          prefix=/opt/spirv-tools
           libdir=\${prefix}/lib
           includedir=\${prefix}/include
-          Name: LLVMSPIRVLib
-          Description: SPIR-V to LLVM IR transpiler
-          Version: $host_llvm
-          Libs: -L\${libdir} -l$lname
+          Name: SPIRV-Tools
+          Description: Tools for SPIR-V
+          Version: ${st_tag#v}
+          Libs: -L\${libdir} -lSPIRV-Tools
           Cflags: -I\${includedir}
           PC
           fi
+
+          export PKG_CONFIG_PATH=/opt/llvm-spirv/lib/pkgconfig:/opt/spirv-tools/lib/pkgconfig
           echo "LLVMSPIRVLib $(pkg-config --modversion LLVMSPIRVLib): $(pkg-config --libs LLVMSPIRVLib)"
-          # PKG_CONFIG_PATH so meson finds it; LD_LIBRARY_PATH so mesa_clc
-          # can load it at build time (mesa does not add rpaths for it).
+          echo "SPIRV-Tools $(pkg-config --modversion SPIRV-Tools): $(pkg-config --libs SPIRV-Tools)"
+          # PKG_CONFIG_PATH so meson finds both deps; LD_LIBRARY_PATH so the
+          # host mesa_clc binary can load them at build time (mesa does not
+          # add rpaths for external deps).
           echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=/opt/llvm-spirv/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/opt/llvm-spirv/lib:/opt/spirv-tools/lib:/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
 
       - name: ps5-opengl SDK 1.0.0 (from source, pinned v1.0.0 tag)
         run: |
