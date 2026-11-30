@@ -1,0 +1,195 @@
+# PS5LM-Plus cloud build.
+#
+# ps5-llama
+#   The ps5lm payload and llama.cpp's tools, built from the checked-out
+#   llama.cpp submodule (the commit recorded in this repo, currently b12859)
+#   with the PS5 changes from patches/ applied, cross-compiled with the
+#   pinned ps5-payload-dev SDK. Self-contained: every dependency is pinned
+#   and public.
+#
+# ps5-app
+#   The complete title (eboot.bin) with ggml-vulkan on RADV. Best effort:
+#   everything is public and pinned except the ps5-opengl SDK 1.0.0, which
+#   mihawk-99/ps5-opengl has not published as a release yet. The job fails
+#   fast with instructions until the SDK is available (pass
+#   ps5_opengl_sdk_url via workflow_dispatch, or pre-stage
+#   .deps/ps5-opengl/ps5-opengl-sdk-1.0.0/sdk).
+
+name: PS5 build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ps5_opengl_sdk_url:
+        description: "URL of the ps5-opengl SDK 1.0.0 archive (a zip or tar.gz whose top level contains a sdk/ directory). Unlocks the title job."
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps5-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ps5-llama:
+    name: ps5lm + llama.cpp tools (payload)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang-18 lld-18 llvm-18 llvm-18-tools llvm-18-dev \
+            cmake ninja-build socat python3 unzip ca-certificates
+          # The SDK's wrappers resolve unversioned names; pin them to 18.
+          for tool in clang clang++ llvm-ar llvm-ranlib lld; do
+            if [ -x "/usr/bin/${tool}-18" ]; then
+              sudo ln -sfn "/usr/bin/${tool}-18" "/usr/local/bin/${tool}"
+            fi
+          done
+          clang-18 --version | head -n1
+
+      - name: PS5 Payload SDK (pinned v0.43, hash-checked)
+        run: bash scripts/setup-sdk.sh
+
+      - name: Build (mbedTLS, patches, tools)
+        run: bash scripts/build-llama.sh
+
+      - name: Show artifacts
+        run: |
+          ls -la build/llama-ps5/bin
+          file build/llama-ps5/bin/* | sed 's/,.*//'
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5lm-llama-ps5
+          path: build/llama-ps5/bin
+          if-no-files-found: error
+          retention-days: 30
+
+  ps5-app:
+    name: PS5 title (RADV) - best effort
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Host toolchain (LLVM 18 + 21)
+        run: |
+          set -euo pipefail
+          # LLVM 21 from the llvm.org repo, with the key fingerprint verified
+          # (the recipe ps5-opengl's own CI uses for Mesa 26.2 / RADV).
+          curl --fail --location --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
+          test "$(gpg --show-keys --with-colons /tmp/llvm.asc | awk -F: '$1 == "fpr" {print $10; exit}')" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          sudo install -m 0644 /tmp/llvm.asc /usr/share/keyrings/llvm.asc
+          echo 'deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' | sudo tee /etc/apt/sources.list.d/llvm21.list
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential clang-18 lld-18 llvm-18 llvm-18-tools \
+            clang-21 lld-21 llvm-21 llvm-21-dev \
+            cmake ninja-build ninja rsync socat python3 python3-venv \
+            spirv-tools imagemagick libvulkan-dev spirv-headers \
+            unzip wget ca-certificates
+          for tool in clang clang++ llvm-ar llvm-ranlib lld; do
+            sudo ln -sfn "/usr/bin/${tool}-21" "/usr/local/bin/${tool}"
+          done
+          # glslc (the SPIR-V assembler RADV's shader build needs):
+          # spirv-tools ships it on some images, a separate package on others.
+          if ! command -v glslc >/dev/null; then
+            sudo apt-get install --no-install-recommends -y glslc || true
+          fi
+          command -v glslc || { echo "glslc is required (apt: glslc / spirv-tools)" >&2; exit 2; }
+          command -v magick || { echo "magick (imagemagick) is required" >&2; exit 2; }
+
+      - name: Meson (pinned, as in ps5-opengl's CI)
+        run: |
+          python3 -m venv /tmp/build-tools
+          /tmp/build-tools/bin/pip install meson==1.10.1 Mako==1.3.10 PyYAML==6.0.2 packaging==25.0
+          echo "/tmp/build-tools/bin" >> "$GITHUB_PATH"
+          meson --version
+
+      - name: ps5-opengl SDK (gate)
+        run: |
+          set -euo pipefail
+          dest=.deps/ps5-opengl
+          url="${{ github.event.inputs.ps5_opengl_sdk_url }}"
+          if [ -n "$url" ]; then
+            mkdir -p "$dest"
+            curl -fL --retry 3 "$url" -o "$dest/sdk-download"
+            if unzip -q -t "$dest/sdk-download" >/dev/null 2>&1; then
+              unzip -q -o "$dest/sdk-download" -d "$dest"
+            else
+              tar -xzf "$dest/sdk-download" -C "$dest"
+            fi
+            rm -f "$dest/sdk-download"
+          fi
+          # Accept the SDK wherever it landed; build-app.sh takes PS5_OPENGL_SDK.
+          if [ ! -f "$dest/ps5-opengl-sdk-1.0.0/sdk/lib/libPS5OpenGL.a" ]; then
+            found=$(find "$dest" -maxdepth 4 -type f -name libPS5OpenGL.a -print -quit 2>/dev/null || true)
+            if [ -z "$found" ]; then
+              {
+                echo "The ps5-opengl SDK 1.0.0 (a directory with sdk/lib/libPS5OpenGL.a)"
+                echo "is not available. mihawk-99/ps5-opengl has no releases yet."
+                echo "Unblock by passing ps5_opengl_sdk_url (workflow_dispatch) with an"
+                echo "archive whose top level holds a sdk/ directory, or by pre-staging"
+                echo ".deps/ps5-opengl/ps5-opengl-sdk-1.0.0/sdk."
+              } >&2
+              exit 2
+            fi
+            echo "PS5_OPENGL_SDK=$(cd "$(dirname "$(dirname "$(dirname "$found")")")" && pwd)" >> "$GITHUB_ENV"
+          fi
+          echo "ps5-opengl SDK: ${PS5_OPENGL_SDK:-$dest/ps5-opengl-sdk-1.0.0/sdk}"
+
+      - name: PS5_Vulkan stack (RADV, host tool, libc.prx)
+        run: |
+          set -euo pipefail
+          mkdir -p .deps/src
+          git clone --depth 1 https://github.com/mihawk-99/PS5_Vulkan.git .deps/src/PS5_Vulkan
+          git clone --filter=blob:none https://github.com/mihawk-99/PS5_Mesa.git .deps/src/PS5_Mesa
+          git clone --filter=blob:none https://github.com/mihawk-99/PS5_PayloadSDK.git .deps/src/PS5_PayloadSDK
+          cd .deps/src/PS5_Vulkan
+          bash tools/setup-native-dependencies.sh
+          bash tools/build-radv.sh release
+          make app
+          ls -la .deps/native/radv-release/lib runtime/libc.prx build/host/ps5-native-tool
+
+      - name: Build the title
+        run: bash scripts/build-app.sh
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p build/release
+          ( cd build/app-ps5/title && zip -qr ../../release/ps5lm-plus-title.zip PPSA99581 )
+          ( cd build/release && sha256sum ps5lm-plus-title.zip > ps5lm-plus-title.zip.sha256 )
+          ls -la build/release
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5lm-title
+          path: |
+            build/release/ps5lm-plus-title.zip
+            build/release/ps5lm-plus-title.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
