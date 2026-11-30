@@ -15,8 +15,18 @@ src="$deps/mbedtls-$VERSION"
 out="$deps/mbedtls-ps5"
 
 if [ ! -f "$tarball" ]; then
-    curl -fsSL -o "$tarball" \
-        "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$VERSION/mbedtls-$VERSION.tar.bz2"
+    # GitHub's release-asset delivery flaked with non-standard HTTP errors
+    # (e.g. 618) on 2026-11-30; retry before failing the run.
+    for attempt in 1 2 3; do
+        if curl -fsSL -o "$tarball" \
+            "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$VERSION/mbedtls-$VERSION.tar.bz2"; then
+            break
+        fi
+        rm -f "$tarball"
+        echo "build-mbedtls: download failed (attempt $attempt/3), retrying in 15s" >&2
+        [ "$attempt" = 3 ] && exit 1
+        sleep 15
+    done
 fi
 if command -v sha256sum >/dev/null; then
     actual=$(sha256sum "$tarball" | cut -d' ' -f1)

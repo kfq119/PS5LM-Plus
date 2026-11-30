@@ -14,9 +14,19 @@ zip="$deps/ps5-payload-sdk-$SDK_VERSION.zip"
 mkdir -p "$deps"
 
 if [ ! -f "$zip" ]; then
-    curl -fL -o "$zip.part" \
-        "https://github.com/ps5-payload-dev/sdk/releases/download/$SDK_VERSION/ps5-payload-sdk.zip"
-    mv "$zip.part" "$zip"
+    # GitHub's release-asset delivery flaked with non-standard HTTP errors
+    # (e.g. 618) on 2026-11-30; retry before failing the run.
+    for attempt in 1 2 3; do
+        if curl -fsSL -o "$zip.part" \
+            "https://github.com/ps5-payload-dev/sdk/releases/download/$SDK_VERSION/ps5-payload-sdk.zip"; then
+            mv "$zip.part" "$zip"
+            break
+        fi
+        rm -f "$zip.part"
+        echo "setup-sdk: download failed (attempt $attempt/3), retrying in 15s" >&2
+        [ "$attempt" = 3 ] && exit 1
+        sleep 15
+    done
 fi
 
 if command -v sha256sum >/dev/null; then
