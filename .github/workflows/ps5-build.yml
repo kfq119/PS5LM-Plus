@@ -107,7 +107,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             build-essential clang-18 lld-18 llvm-18 llvm-18-tools \
             clang-21 lld-21 llvm-21 llvm-21-dev \
-            cmake ninja-build ninja rsync socat python3 python3-venv \
+            cmake ninja-build rsync socat python3 python3-venv \
             spirv-tools imagemagick libvulkan-dev spirv-headers \
             unzip wget ca-certificates
           for tool in clang clang++ llvm-ar llvm-ranlib lld; do
