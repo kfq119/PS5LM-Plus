@@ -144,10 +144,13 @@ jobs:
 
       - name: Meson (pinned, as in ps5-opengl's CI)
         run: |
+          set -euo pipefail
           python3 -m venv /tmp/build-tools
           /tmp/build-tools/bin/pip install meson==1.10.1 Mako==1.3.10 PyYAML==6.0.2 packaging==25.0
+          # GITHUB_PATH takes effect from the next step; use the venv binary
+          # directly for the version check in this step.
           echo "/tmp/build-tools/bin" >> "$GITHUB_PATH"
-          meson --version
+          /tmp/build-tools/bin/meson --version
 
       - name: ps5-opengl SDK 1.0.0 (from source, pinned v1.0.0 tag)
         run: |
