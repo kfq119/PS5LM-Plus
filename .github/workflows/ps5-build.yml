@@ -393,8 +393,10 @@ jobs:
       - name: Package (author layout, title folder zip + sha256)
         run: |
           set -euo pipefail
-          ref=$(git rev-parse --short HEAD)
-          zip_name=ps5lm-app-b12859-${ref}
+          # The author's release convention (scripts/release-app.sh): the app's
+          # semver from ps5/app/version.hpp, e.g. ps5lm-plus-v0.8.3.zip.
+          version=$(sed -n 's/^#define PS5LM_VERSION "\(.*\)"$/\1/p' ps5/app/version.hpp)
+          zip_name=ps5lm-plus-v${version}
           mkdir -p build/release
           ( cd build/app-ps5/title && zip -qr ../../release/${zip_name}.zip PPSA99581 )
           ( cd build/release && sha256sum ${zip_name}.zip > ${zip_name}.zip.sha256 )
@@ -405,7 +407,7 @@ jobs:
         with:
           name: ps5lm-app
           path: |
-            build/release/ps5lm-app-b12859-*.zip
-            build/release/ps5lm-app-b12859-*.zip.sha256
+            build/release/ps5lm-plus-v*.zip
+            build/release/ps5lm-plus-v*.zip.sha256
           if-no-files-found: error
           retention-days: 30
