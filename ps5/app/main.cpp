@@ -786,13 +786,15 @@ struct Models {
             args.push_back("--metrics");
         }
         // The browser chat's file tools, confined to the scratch folder by
-        // patches/0003 (LLAMA_TOOLS_ROOT) and working there by default.
+        // patches/0003 (LLAMA_TOOLS_ROOT) and working there by default. The
+        // server binds 0.0.0.0 for the whole LAN, and b12859 refuses tools on
+        // a non-loopback host without an API key, so opt in explicitly.
         if (settings.tools && std::find(args.begin(), args.end(), "--tools") == args.end()) {
             std::error_code ec;
             std::filesystem::create_directories(kScratch, ec);
             setenv("LLAMA_TOOLS_ROOT", kScratch.c_str(), 1);
             chdir(kScratch.c_str());
-            args.insert(args.end(), { "--tools", kTools });
+            args.insert(args.end(), { "--tools", kTools, "--allow-unauthenticated-tools" });
         }
         for (const auto & a : args) {
             std::printf("ps5lm-app: arg %s\n", a.c_str());
